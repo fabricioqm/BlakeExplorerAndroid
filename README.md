@@ -35,10 +35,11 @@ Build:
 gradlew.bat assembleRelease    # Windows
 ```
 
-The APK is written to `app/build/outputs/apk/release/app-release.apk`, and the first build of each
-version is also saved as `dist/Explorer-v<version>.apk` (git-ignored). `dist/SHA256SUMS.txt` lists the
-SHA-256 of every APK there. A file already in `dist/` is never replaced, so it always matches the
-published release: raise `versionName` in `app/build.gradle.kts` for a new one.
+The APK is written to `app/build/outputs/apk/release/app-release.apk` and copied to
+`dist/Explorer-v<version>.apk` (git-ignored), so `dist/` always has the final APK of every version: each
+build replaces the earlier one of the same version. `dist/SHA256SUMS.txt` lists the SHA-256 of every APK
+there. Once a version is published, raise `versionName` in `app/build.gradle.kts` before building again,
+so its file keeps matching the release.
 
 ### Signing
 

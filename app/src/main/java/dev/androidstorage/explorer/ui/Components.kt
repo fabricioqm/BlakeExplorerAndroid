@@ -23,13 +23,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndSelectAll
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Article
 import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
@@ -74,19 +72,15 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
-import dev.androidstorage.explorer.FileActions
 import dev.androidstorage.explorer.R
-import dev.androidstorage.explorer.data.FileDetails
 import dev.androidstorage.explorer.data.FileItem
 import dev.androidstorage.explorer.data.FileKind
-import dev.androidstorage.explorer.data.FileRepo
 import dev.androidstorage.explorer.data.Fmt
 import dev.androidstorage.explorer.data.MediaInfo
 import kotlinx.coroutines.Dispatchers
@@ -452,64 +446,4 @@ fun DeleteDialog(items: List<FileItem>, onConfirm: () -> Unit, onDismiss: () -> 
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
     )
-}
-
-@Composable
-fun DetailsDialog(item: FileItem, onDismiss: () -> Unit) {
-    val ctx = LocalContext.current
-    val details by produceState<FileDetails?>(null, item.path) { value = FileRepo.details(item) }
-    val d = details
-    val yes = stringResource(R.string.yes)
-    val no = stringResource(R.string.no)
-    val pathLabel = stringResource(R.string.path)
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(item.name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                DetailRow(pathLabel, item.path, mono = true)
-                DetailRow(
-                    stringResource(R.string.type),
-                    if (item.isDir) stringResource(R.string.folder)
-                    else item.mime ?: stringResource(R.string.unknown_type, item.extension),
-                )
-                val sizeText = when {
-                    d == null -> stringResource(R.string.calculating)
-                    d.partial -> stringResource(R.string.size_partial, Fmt.size(d.bytes))
-                    else -> Fmt.size(d.bytes)
-                }
-                DetailRow(stringResource(R.string.size), sizeText)
-                rememberDuration(item)?.let { DetailRow(stringResource(R.string.duration), Fmt.duration(it)) }
-                if (item.isDir && d != null) {
-                    DetailRow(stringResource(R.string.contents), stringResource(R.string.contents_value, d.files, d.dirs))
-                }
-                if (item.modified > 0) DetailRow(stringResource(R.string.modified), Fmt.date(item.modified))
-                DetailRow(stringResource(R.string.permissions), d?.mode ?: "—", mono = true)
-                if (d?.uid != null) DetailRow(stringResource(R.string.owner), "${d.uid}:${d.gid}", mono = true)
-                d?.linkTarget?.let { DetailRow(stringResource(R.string.link_target), it, mono = true) }
-                DetailRow(
-                    stringResource(R.string.app_access),
-                    stringResource(R.string.app_access_value, if (item.canRead) yes else no, if (item.canWrite) yes else no),
-                )
-            }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) } },
-        dismissButton = {
-            TextButton(onClick = { FileActions.copyText(ctx, pathLabel, item.path) }) {
-                Text(stringResource(R.string.copy_path))
-            }
-        },
-    )
-}
-
-@Composable
-private fun DetailRow(label: String, value: String, mono: Boolean = false) {
-    Column {
-        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-        Text(
-            value,
-            style = MaterialTheme.typography.bodyMedium,
-            fontFamily = if (mono) FontFamily.Monospace else FontFamily.Default,
-        )
-    }
 }

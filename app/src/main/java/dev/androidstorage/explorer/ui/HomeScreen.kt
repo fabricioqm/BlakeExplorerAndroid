@@ -3,10 +3,12 @@ package dev.androidstorage.explorer.ui
 import android.os.Environment
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -14,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
@@ -47,15 +50,19 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -107,92 +114,121 @@ fun HomeScreen(vm: ExplorerViewModel, hasAccess: Boolean, refreshKey: Int, snack
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     var detailsFor by remember { mutableStateOf<Volume?>(null) }
 
+    // Picture behind the screen (Settings › Background). While the free space at the top is on screen
+    // it is seen whole; further down it is dimmed so that the text stays easy to read.
+    val picture = vm.background.picture
+    val density = LocalDensity.current
+    val windowHeight = with(density) { LocalWindowInfo.current.containerSize.height.toDp() }
+    val hero = if (picture != null && windowHeight >= HomeHeroMinWindowHeight) HomeHeroHeight else 0.dp
+    val heroPx = with(density) { hero.toPx() }
+    val listState = rememberLazyListState()
+    val atTop by remember(listState, heroPx, scrollBehavior) {
+        derivedStateOf {
+            scrollBehavior.state.collapsedFraction < 0.5f &&
+                listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset <= heroPx
+        }
+    }
+
     LaunchedEffect(primaryVolume?.path, refreshKey, hasAccess, filesVersion) {
         primaryVolume?.let { vm.scanStorage(it) }
     }
 
-    Scaffold(
-        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
-        topBar = {
-            LargeTopAppBar(
-                title = { Text(stringResource(R.string.app_name)) },
-                actions = {
-                    IconButton(onClick = vm::openSettings) {
-                        Icon(Icons.Rounded.Settings, stringResource(R.string.settings))
-                    }
-                },
-                scrollBehavior = scrollBehavior,
-            )
-        },
-        snackbarHost = { SnackbarHost(snackbar) },
-    ) { pad ->
-        LazyColumn(
-            contentPadding = PaddingValues(
-                start = 16.dp, end = 16.dp,
-                top = pad.calculateTopPadding() + 4.dp,
-                bottom = pad.calculateBottomPadding() + 24.dp,
-            ),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            if (!hasAccess) item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
-                    onClick = { FileActions.requestAllFilesAccess(ctx) },
-                ) {
-                    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.Warning, null, tint = MaterialTheme.colorScheme.onErrorContainer)
-                        Spacer(Modifier.width(12.dp))
+    Box(Modifier.fillMaxSize()) {
+        HomeBackdrop(picture, vivid = atTop)
+        Scaffold(
+            modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+            containerColor = Color.Transparent,
+            topBar = {
+                LargeTopAppBar(
+                    title = {
                         Text(
-                            stringResource(R.string.home_no_access),
-                            Modifier.weight(1f),
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            style = MaterialTheme.typography.bodyMedium,
+                            stringResource(R.string.app_name),
+                            modifier = if (picture != null && atTop) Modifier.plate() else Modifier,
                         )
-                        TextButton(onClick = { FileActions.requestAllFilesAccess(ctx) }) {
-                            Text(stringResource(R.string.action_enable))
+                    },
+                    actions = {
+                        IconButton(onClick = vm::openSettings) {
+                            Icon(Icons.Rounded.Settings, stringResource(R.string.settings))
                         }
-                    }
-                }
-            }
-
-            item { SectionTitle(stringResource(R.string.section_storage)) }
-            items(volumes, key = { it.path }) { v ->
-                val b = vm.breakdown?.takeIf { it.root == v.path }
-                StorageCard(
-                    v = v,
-                    breakdown = b,
-                    analyzing = !v.removable && vm.scanning && b == null,
-                    onClick = { vm.openRoot(v.path) },
-                    onDetails = { detailsFor = v },
+                    },
+                    // Lets the picture through while expanded; opaque once collapsed, as cards pass under it.
+                    colors = barColorsOver(picture),
+                    scrollBehavior = scrollBehavior,
                 )
-            }
-            item {
-                NavCard(
-                    icon = Icons.Rounded.Memory,
-                    title = stringResource(R.string.system_root),
-                    subtitle = stringResource(R.string.system_root_sub),
-                ) { vm.openRoot("/") }
-            }
+            },
+            snackbarHost = { SnackbarHost(snackbar) },
+        ) { pad ->
+            LazyColumn(
+                state = listState,
+                contentPadding = PaddingValues(
+                    start = 16.dp, end = 16.dp,
+                    top = pad.calculateTopPadding() + 4.dp,
+                    bottom = pad.calculateBottomPadding() + 24.dp,
+                ),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (hero > 0.dp) item { Spacer(Modifier.height(hero)) }
 
-            if (quick.isNotEmpty()) {
-                item { SectionTitle(stringResource(R.string.section_quick)) }
-                items(quick.chunked(2)) { row ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        row.forEach { q ->
-                            QuickTile(q, Modifier.weight(1f)) { vm.openShortcut(q.path) }
+                if (!hasAccess) item {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                        onClick = { FileActions.requestAllFilesAccess(ctx) },
+                    ) {
+                        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.Warning, null, tint = MaterialTheme.colorScheme.onErrorContainer)
+                            Spacer(Modifier.width(12.dp))
+                            Text(
+                                stringResource(R.string.home_no_access),
+                                Modifier.weight(1f),
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            TextButton(onClick = { FileActions.requestAllFilesAccess(ctx) }) {
+                                Text(stringResource(R.string.action_enable))
+                            }
                         }
-                        if (row.size == 1) Spacer(Modifier.weight(1f))
                     }
                 }
-            }
 
-            item { SectionTitle(stringResource(R.string.section_other)) }
-            item {
-                NavCard(
-                    icon = Icons.AutoMirrored.Rounded.OpenInNew,
-                    title = stringResource(R.string.hidden_fm),
-                    subtitle = stringResource(R.string.hidden_fm_sub),
-                ) { FileActions.openSystemFileManager(ctx) }
+                item { SectionTitle(stringResource(R.string.section_storage), picture != null) }
+                items(volumes, key = { it.path }) { v ->
+                    val b = vm.breakdown?.takeIf { it.root == v.path }
+                    StorageCard(
+                        v = v,
+                        breakdown = b,
+                        analyzing = !v.removable && vm.scanning && b == null,
+                        onClick = { vm.openRoot(v.path) },
+                        onDetails = { detailsFor = v },
+                    )
+                }
+                item {
+                    NavCard(
+                        icon = Icons.Rounded.Memory,
+                        title = stringResource(R.string.system_root),
+                        subtitle = stringResource(R.string.system_root_sub),
+                    ) { vm.openRoot("/") }
+                }
+
+                if (quick.isNotEmpty()) {
+                    item { SectionTitle(stringResource(R.string.section_quick), picture != null) }
+                    items(quick.chunked(2)) { row ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            row.forEach { q ->
+                                QuickTile(q, Modifier.weight(1f)) { vm.openShortcut(q.path) }
+                            }
+                            if (row.size == 1) Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+
+                item { SectionTitle(stringResource(R.string.section_other), picture != null) }
+                item {
+                    NavCard(
+                        icon = Icons.AutoMirrored.Rounded.OpenInNew,
+                        title = stringResource(R.string.hidden_fm),
+                        subtitle = stringResource(R.string.hidden_fm_sub),
+                    ) { FileActions.openSystemFileManager(ctx) }
+                }
             }
         }
     }
@@ -213,12 +249,14 @@ fun HomeScreen(vm: ExplorerViewModel, hasAccess: Boolean, refreshKey: Int, snack
 }
 
 @Composable
-private fun SectionTitle(text: String) {
+private fun SectionTitle(text: String, overPicture: Boolean) {
     Text(
         text,
         style = MaterialTheme.typography.titleSmall,
         color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = 4.dp, top = 12.dp, bottom = 2.dp),
+        modifier = Modifier
+            .padding(start = 4.dp, top = 12.dp, bottom = 2.dp)
+            .then(if (overPicture) Modifier.plate() else Modifier),
     )
 }
 

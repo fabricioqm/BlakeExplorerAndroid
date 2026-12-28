@@ -97,6 +97,20 @@ fun SettingsScreen(vm: ExplorerViewModel) {
                 )
             }
 
+            item { SettingsHeader(stringResource(R.string.section_background)) }
+            item {
+                BackgroundSection(
+                    background = vm.background,
+                    onModeChange = vm::setBackgroundMode,
+                    onChoose = vm::chooseBackground,
+                    onToggle = vm::toggleBackground,
+                    onOpenChange = vm::setBackgroundOnOpen,
+                    onIntervalChange = vm::setBackgroundInterval,
+                    onInFoldersChange = vm::setBackgroundInFolders,
+                    onFolderStyleChange = vm::setFolderStyle,
+                )
+            }
+
             item { SettingsHeader(stringResource(R.string.section_about)) }
             item {
                 SettingsItem(

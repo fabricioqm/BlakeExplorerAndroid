@@ -3,6 +3,7 @@ package dev.androidstorage.explorer.ui
 import android.os.Build
 import android.os.Environment
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -39,6 +40,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.androidstorage.explorer.ExplorerViewModel
 import dev.androidstorage.explorer.FileActions
@@ -87,6 +89,13 @@ fun ExplorerApp(vm: ExplorerViewModel = viewModel()) {
         onPauseOrDispose { vm.onPause() }
     }
 
+    // Out of sight (not just turned on its side): a background that changes "when the app opens" is
+    // swapped now, so the next opening already shows the new one.
+    val activity = LocalActivity.current
+    LifecycleStartEffect(Unit) {
+        onStopOrDispose { if (activity?.isChangingConfigurations != true) vm.onHidden() }
+    }
+
     BackHandler(enabled = vm.screen != Screen.Home) { vm.back() }
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -101,6 +110,7 @@ fun ExplorerApp(vm: ExplorerViewModel = viewModel()) {
                 Screen.Settings -> SettingsScreen(vm)
                 is Screen.Browse -> BrowserScreen(vm, s.path, snackbar)
                 is Screen.Text -> TextViewerScreen(vm, s.item, snackbar)
+                is Screen.Details -> DetailsScreen(vm, s.item, snackbar)
             }
         }
     }

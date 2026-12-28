@@ -17,6 +17,7 @@ import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.WrapText
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -88,6 +89,9 @@ fun TextViewerScreen(vm: ExplorerViewModel, item: FileItem, snackbar: SnackbarHo
                     }
                     if (item.canRead) IconButton(onClick = { FileActions.open(ctx, item, chooser = true) }) {
                         Icon(Icons.AutoMirrored.Rounded.OpenInNew, stringResource(R.string.open_with))
+                    }
+                    IconButton(onClick = { vm.openDetails(item) }) {
+                        Icon(Icons.Rounded.Info, stringResource(R.string.details))
                     }
                 },
             )

@@ -14,8 +14,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import dev.androidstorage.explorer.data.AppBackground
+import dev.androidstorage.explorer.data.BackgroundMode
+import dev.androidstorage.explorer.data.BackgroundPicture
+import dev.androidstorage.explorer.data.BackgroundUnit
 import dev.androidstorage.explorer.data.FileItem
 import dev.androidstorage.explorer.data.FileRepo
+import dev.androidstorage.explorer.data.FolderStyle
 import dev.androidstorage.explorer.data.Listing
 import dev.androidstorage.explorer.data.StorageBreakdown
 import dev.androidstorage.explorer.data.StorageScanner
@@ -41,6 +46,8 @@ sealed interface Screen {
     data object Settings : Screen
     data class Browse(val path: String) : Screen
     data class Text(val item: FileItem, val from: String) : Screen
+    /** Everything known about [item]; Back returns to [from]. */
+    data class Details(val item: FileItem, val from: Screen) : Screen
 }
 
 data class Clip(val paths: List<String>, val cut: Boolean)
@@ -53,6 +60,9 @@ private val VOLUME_ROOT = Regex("^/storage/(emulated/\\d+|[0-9A-Fa-f]{4}-[0-9A-F
 
 /** The storage root that holds [path] (internal storage, an SD card…), or "/" for system folders. */
 private fun volumeRoot(path: String): String = VOLUME_ROOT.find(path)?.value ?: "/"
+
+private inline fun <reified T : Enum<T>> enumOr(name: String?, default: T): T =
+    enumValues<T>().firstOrNull { it.name == name } ?: default
 
 class ExplorerViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("explorer", Context.MODE_PRIVATE)
@@ -211,10 +221,89 @@ class ExplorerViewModel(app: Application) : AndroidViewModel(app) {
     fun onResume() {
         resumed = true
         changes.trySend(Unit)
+        rotateBackground()
     }
 
     fun onPause() {
         resumed = false
+        backgroundJob?.cancel()
+    }
+
+    // ---------- Background picture ----------
+
+    var background by mutableStateOf(loadBackground()); private set
+    private var backgroundJob: Job? = null
+
+    fun setBackgroundMode(mode: BackgroundMode) = updateBackground { it.copy(mode = mode) }
+    fun setBackgroundInFolders(on: Boolean) = updateBackground { it.copy(inFolders = on) }
+    fun setFolderStyle(style: FolderStyle) = updateBackground { it.copy(folderStyle = style) }
+    fun chooseBackground(picture: BackgroundPicture) = updateBackground { it.copy(fixed = picture) }
+    fun toggleBackground(picture: BackgroundPicture) = updateBackground { it.toggled(picture) }
+    fun setBackgroundOnOpen(onOpen: Boolean) = updateBackground { it.copy(onOpen = onOpen) }
+    fun setBackgroundInterval(every: Int, unit: BackgroundUnit) =
+        updateBackground { it.copy(every = every.coerceIn(AppBackground.EVERY), unit = unit) }
+
+    /** The app went out of sight: leaves the picture of the next opening ready if it is to change then. */
+    fun onHidden() = updateBackground(leaving = true) { it }
+
+    /**
+     * Changes the random picture when its time runs out. Runs only while the app is on screen:
+     * nothing is scheduled in the background.
+     */
+    private fun rotateBackground() {
+        backgroundJob?.cancel()
+        if (!resumed) return
+        backgroundJob = viewModelScope.launch {
+            while (true) {
+                updateBackground(restart = false) { it }
+                val left = background.timeLeft(System.currentTimeMillis()) ?: break
+                // A little after the end, and at least once a minute so a change of the phone's clock is noticed.
+                delay((left + 20).coerceIn(1_000L, 60_000L))
+            }
+        }
+    }
+
+    private fun updateBackground(
+        leaving: Boolean = false,
+        restart: Boolean = true,
+        change: (AppBackground) -> AppBackground,
+    ) {
+        val new = change(background).refreshed(System.currentTimeMillis(), leaving)
+        if (new != background) {
+            background = new
+            prefs.edit()
+                .putString("bg_mode", new.mode.name)
+                .putBoolean("bg_in_folders", new.inFolders)
+                .putString("bg_folder_style", new.folderStyle.name)
+                .putString("bg_fixed", new.fixed.name)
+                .putStringSet("bg_pool", new.pool.mapTo(HashSet()) { it.name })
+                .putBoolean("bg_on_open", new.onOpen)
+                .putInt("bg_every", new.every)
+                .putString("bg_unit", new.unit.name)
+                .putString("bg_shown", new.shown?.name)
+                .putLong("bg_since", new.shownSince)
+                .apply()
+        }
+        // New settings may change when the next picture is due.
+        if (restart) rotateBackground()
+    }
+
+    private fun loadBackground(): AppBackground {
+        val d = AppBackground()
+        return AppBackground(
+            mode = enumOr(prefs.getString("bg_mode", null), d.mode),
+            inFolders = prefs.getBoolean("bg_in_folders", d.inFolders),
+            folderStyle = enumOr(prefs.getString("bg_folder_style", null), d.folderStyle),
+            fixed = enumOr(prefs.getString("bg_fixed", null), d.fixed),
+            pool = prefs.getStringSet("bg_pool", null)
+                ?.mapNotNullTo(HashSet()) { name -> BackgroundPicture.entries.firstOrNull { it.name == name } }
+                ?.ifEmpty { null } ?: d.pool,
+            onOpen = prefs.getBoolean("bg_on_open", d.onOpen),
+            every = prefs.getInt("bg_every", d.every).coerceIn(AppBackground.EVERY),
+            unit = enumOr(prefs.getString("bg_unit", null), d.unit),
+            shown = prefs.getString("bg_shown", null)?.let { name -> BackgroundPicture.entries.firstOrNull { it.name == name } },
+            shownSince = prefs.getLong("bg_since", 0),
+        )
     }
 
     /** Watches the open folder, for changes that don't go through MediaStore. */
@@ -233,7 +322,7 @@ class ExplorerViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun reloadQuietly() {
         val path = listingPath ?: return
         val s = screen
-        if (s !is Screen.Browse && s !is Screen.Text) return
+        if (s !is Screen.Browse && s !is Screen.Text && s !is Screen.Details) return
         val gen = loadGen
         if (s is Screen.Browse) {
             // The open folder was deleted or renamed (e.g. from the PC): go to the closest one left.
@@ -264,6 +353,10 @@ class ExplorerViewModel(app: Application) : AndroidViewModel(app) {
         screen = Screen.Text(item, currentPath ?: item.parent)
     }
 
+    fun openDetails(item: FileItem) {
+        screen = Screen.Details(item, screen)
+    }
+
     /** Returns false when already on Home (lets the system close the app). */
     fun back(): Boolean {
         when (val s = screen) {
@@ -272,6 +365,10 @@ class ExplorerViewModel(app: Application) : AndroidViewModel(app) {
             is Screen.Text -> {
                 screen = Screen.Browse(s.from)
                 if (listingPath != s.from) load(s.from)
+            }
+            is Screen.Details -> {
+                screen = s.from
+                (s.from as? Screen.Browse)?.path?.let { if (listingPath != it) load(it) }
             }
             is Screen.Browse -> when {
                 selection.isNotEmpty() -> selection = emptySet()

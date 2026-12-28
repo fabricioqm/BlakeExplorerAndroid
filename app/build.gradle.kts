@@ -65,8 +65,9 @@ abstract class VerifyOfflineTask : DefaultTask() {
 }
 
 /**
- * Keeps every release in one place: copies the APK to dist/Explorer-v<version>.apk
- * and lists the SHA-256 of every APK there in dist/SHA256SUMS.txt.
+ * Keeps the final APK of every version in one place: each release build is copied to
+ * dist/Explorer-v<version>.apk, replacing the earlier build of that version, and the SHA-256
+ * of every APK there is listed in dist/SHA256SUMS.txt.
  */
 abstract class DistApkTask : DefaultTask() {
     @get:InputFiles
@@ -87,16 +88,11 @@ abstract class DistApkTask : DefaultTask() {
             ?: throw GradleException("No APK found in ${apkFolder.get().asFile}")
         val dir = distDir.get().asFile.apply { mkdirs() }
         val target = File(dir, "Explorer-v${version.get()}.apk")
-        // Never replaced: it may be the published release, and every build is signed slightly differently.
-        if (target.exists()) {
-            logger.lifecycle(
-                "Kept dist/${target.name} (already there). New build: $apk\n" +
-                    "To publish a new APK, raise versionName (or delete that file to replace it).",
-            )
-        } else {
-            File(apk).copyTo(target)
-            logger.lifecycle("APK: dist/${target.name}")
-        }
+        // Always the latest build. Once a version is published, raise versionName before building
+        // again, or this file stops matching the published one.
+        val replaced = target.exists()
+        File(apk).copyTo(target, overwrite = true)
+        logger.lifecycle("APK: dist/${target.name}" + if (replaced) " (replaces the earlier build)" else "")
         val sums = dir.listFiles { f -> f.extension == "apk" }.orEmpty().sortedBy { it.name }.joinToString("") { f ->
             val hash = MessageDigest.getInstance("SHA-256").digest(f.readBytes()).joinToString("") { "%02x".format(it) }
             "$hash  ${f.name}\n"
@@ -140,8 +136,8 @@ android {
         applicationId = "dev.androidstorage.explorer"
         minSdk = 30
         targetSdk = 37
-        versionCode = 6
-        versionName = "1.2.0"
+        versionCode = 7
+        versionName = "1.3.0"
     }
 
     signingConfigs {

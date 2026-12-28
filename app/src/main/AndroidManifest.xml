@@ -30,6 +30,15 @@
             <action android:name="android.intent.action.VIEW" />
             <data android:mimeType="vnd.android.document/root" />
         </intent>
+        <!--
+            File details show the name of the app that saved a file ("WhatsApp" instead of
+            "com.whatsapp"). Android only lets an app see others it declares: this covers the
+            ones with an icon in the launcher. No permission is involved.
+        -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
     </queries>
 
     <application

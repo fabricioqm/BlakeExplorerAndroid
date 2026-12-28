@@ -69,6 +69,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -78,6 +79,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.pluralStringResource
@@ -98,7 +100,6 @@ private sealed interface Dlg {
     data object NewFolder : Dlg
     data class Rename(val item: FileItem) : Dlg
     data class Delete(val items: List<FileItem>) : Dlg
-    data class Details(val item: FileItem) : Dlg
 }
 
 /** Android/data and Android/obb, which Android 11+ hides from every app. */
@@ -137,129 +138,138 @@ fun BrowserScreen(vm: ExplorerViewModel, path: String, snackbar: SnackbarHostSta
         }
     }
 
-    Scaffold(
-        topBar = {
-            Column {
-                when {
-                    selecting -> SelectionBar(
-                        vm = vm,
-                        selected = selectedItems,
-                        onDelete = { dialog = Dlg.Delete(selectedItems) },
-                        onRename = { dialog = Dlg.Rename(it) },
-                        onDetails = { dialog = Dlg.Details(it) },
-                    )
-                    vm.searchOpen -> SearchBar(vm)
-                    else -> NormalBar(
-                        vm = vm,
-                        path = path,
-                        writable = writable,
-                        onNewFolder = { dialog = Dlg.NewFolder },
-                        onDetails = { dialog = Dlg.Details(FileRepo.item(File(path), countChildren = false)) },
-                    )
-                }
-                if (!vm.searchOpen) Breadcrumbs(path) { vm.navigate(it) }
-                if (vm.loading || vm.busy || vm.searching) {
-                    LinearProgressIndicator(Modifier.fillMaxWidth())
-                } else {
-                    Spacer(Modifier.height(4.dp))
-                }
-            }
-        },
-        bottomBar = {
-            vm.clip?.let { clip ->
-                Surface(tonalElevation = 3.dp, shadowElevation = 6.dp) {
-                    Row(
-                        Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(Icons.Rounded.ContentPaste, null, tint = MaterialTheme.colorScheme.primary)
-                        Spacer(Modifier.width(12.dp))
-                        Text(
-                            pluralStringResource(
-                                if (clip.cut) R.plurals.clip_to_move else R.plurals.clip_to_copy,
-                                clip.paths.size, clip.paths.size,
-                            ),
-                            Modifier.weight(1f),
-                            style = MaterialTheme.typography.bodyMedium,
+    // Picture behind the folder (Settings › Background › Also in folders), in the style chosen there.
+    val picture = vm.background.folderPicture
+    // Height of the bars at the top: the veil style covers the picture from there down.
+    var headerPx by remember { mutableIntStateOf(0) }
+
+    Box(Modifier.fillMaxSize()) {
+        FolderBackdrop(picture, vm.background.folderStyle) { headerPx }
+        Scaffold(
+            containerColor = Color.Transparent,
+            topBar = {
+                Column(Modifier.onSizeChanged { headerPx = it.height }) {
+                    when {
+                        selecting -> SelectionBar(
+                            vm = vm,
+                            selected = selectedItems,
+                            onDelete = { dialog = Dlg.Delete(selectedItems) },
+                            onRename = { dialog = Dlg.Rename(it) },
+                            onDetails = { vm.openDetails(it) },
                         )
-                        TextButton(onClick = vm::cancelClip) { Text(stringResource(R.string.cancel)) }
-                        Button(onClick = vm::paste, enabled = writable && !vm.busy && !vm.searchOpen) {
-                            Text(stringResource(R.string.paste_here))
+                        vm.searchOpen -> SearchBar(vm)
+                        else -> NormalBar(
+                            vm = vm,
+                            path = path,
+                            writable = writable,
+                            onNewFolder = { dialog = Dlg.NewFolder },
+                            onDetails = { vm.openDetails(FileRepo.item(File(path), countChildren = false)) },
+                        )
+                    }
+                    if (!vm.searchOpen) Breadcrumbs(path) { vm.navigate(it) }
+                    if (vm.loading || vm.busy || vm.searching) {
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                    } else {
+                        Spacer(Modifier.height(4.dp))
+                    }
+                }
+            },
+            bottomBar = {
+                vm.clip?.let { clip ->
+                    Surface(tonalElevation = 3.dp, shadowElevation = 6.dp) {
+                        Row(
+                            Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Rounded.ContentPaste, null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(Modifier.width(12.dp))
+                            Text(
+                                pluralStringResource(
+                                    if (clip.cut) R.plurals.clip_to_move else R.plurals.clip_to_copy,
+                                    clip.paths.size, clip.paths.size,
+                                ),
+                                Modifier.weight(1f),
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            TextButton(onClick = vm::cancelClip) { Text(stringResource(R.string.cancel)) }
+                            Button(onClick = vm::paste, enabled = writable && !vm.busy && !vm.searchOpen) {
+                                Text(stringResource(R.string.paste_here))
+                            }
                         }
                     }
                 }
-            }
-        },
-        floatingActionButton = {
-            if (writable && !selecting && vm.clip == null && !vm.searchOpen) {
-                FloatingActionButton(onClick = { dialog = Dlg.NewFolder }) {
-                    Icon(Icons.Rounded.CreateNewFolder, stringResource(R.string.new_folder))
-                }
-            }
-        },
-        snackbarHost = { SnackbarHost(snackbar) },
-    ) { pad ->
-        Box(Modifier.padding(pad).fillMaxSize()) {
-            val listing = vm.listing
-            when {
-                sortedResults != null -> {
-                    if (sortedResults.isEmpty() && !vm.searching) {
-                        EmptyState(
-                            Icons.Rounded.SearchOff,
-                            stringResource(R.string.no_results),
-                            stringResource(R.string.no_results_body, vm.query),
-                        )
-                    } else {
-                        FileList(
-                            state = rememberLazyListState(),
-                            items = sortedResults,
-                            vm = vm,
-                            showPath = true,
-                            header = pluralStringResource(R.plurals.search_results, sortedResults.size, sortedResults.size) +
-                                if (vm.searching) stringResource(R.string.searching_suffix) else "",
-                            onClick = onItemClick,
-                        )
+            },
+            floatingActionButton = {
+                if (writable && !selecting && vm.clip == null && !vm.searchOpen) {
+                    FloatingActionButton(onClick = { dialog = Dlg.NewFolder }) {
+                        Icon(Icons.Rounded.CreateNewFolder, stringResource(R.string.new_folder))
                     }
                 }
-                listing is Listing.Denied -> EmptyState(
-                    icon = Icons.Rounded.Lock,
-                    title = stringResource(R.string.no_access),
-                    text = stringResource(
-                        if (isRestrictedAndroidDir(path)) R.string.android_blocks_dir else R.string.system_dir_denied
-                    ),
-                )
-                listing == null -> {}
-                items.isEmpty() -> {
-                    val hidden = vm.hiddenCount()
-                    when {
-                        vm.query.isNotBlank() -> EmptyState(
-                            Icons.Rounded.Search,
-                            stringResource(R.string.nothing_matches),
-                            stringResource(R.string.nothing_matches_body),
-                        )
-                        hidden > 0 && !vm.showHidden -> EmptyState(
-                            Icons.Rounded.FolderOpen,
-                            stringResource(R.string.only_hidden),
-                            pluralStringResource(R.plurals.only_hidden_body, hidden, hidden),
-                            actionLabel = stringResource(R.string.show_hidden),
-                            onAction = vm::toggleHidden,
-                        )
-                        isRestrictedAndroidDir(path) -> EmptyState(
-                            Icons.Rounded.Lock,
-                            stringResource(R.string.protected_title),
-                            stringResource(R.string.protected_body),
-                        )
-                        else -> EmptyState(Icons.Rounded.FolderOpen, stringResource(R.string.empty_folder), "")
+            },
+            snackbarHost = { SnackbarHost(snackbar) },
+        ) { pad ->
+            Box(Modifier.padding(pad).fillMaxSize()) {
+                val listing = vm.listing
+                when {
+                    sortedResults != null -> {
+                        if (sortedResults.isEmpty() && !vm.searching) {
+                            EmptyState(
+                                Icons.Rounded.SearchOff,
+                                stringResource(R.string.no_results),
+                                stringResource(R.string.no_results_body, vm.query),
+                            )
+                        } else {
+                            FileList(
+                                state = rememberLazyListState(),
+                                items = sortedResults,
+                                vm = vm,
+                                showPath = true,
+                                header = pluralStringResource(R.plurals.search_results, sortedResults.size, sortedResults.size) +
+                                    if (vm.searching) stringResource(R.string.searching_suffix) else "",
+                                onClick = onItemClick,
+                            )
+                        }
                     }
+                    listing is Listing.Denied -> EmptyState(
+                        icon = Icons.Rounded.Lock,
+                        title = stringResource(R.string.no_access),
+                        text = stringResource(
+                            if (isRestrictedAndroidDir(path)) R.string.android_blocks_dir else R.string.system_dir_denied
+                        ),
+                    )
+                    listing == null -> {}
+                    items.isEmpty() -> {
+                        val hidden = vm.hiddenCount()
+                        when {
+                            vm.query.isNotBlank() -> EmptyState(
+                                Icons.Rounded.Search,
+                                stringResource(R.string.nothing_matches),
+                                stringResource(R.string.nothing_matches_body),
+                            )
+                            hidden > 0 && !vm.showHidden -> EmptyState(
+                                Icons.Rounded.FolderOpen,
+                                stringResource(R.string.only_hidden),
+                                pluralStringResource(R.plurals.only_hidden_body, hidden, hidden),
+                                actionLabel = stringResource(R.string.show_hidden),
+                                onAction = vm::toggleHidden,
+                            )
+                            isRestrictedAndroidDir(path) -> EmptyState(
+                                Icons.Rounded.Lock,
+                                stringResource(R.string.protected_title),
+                                stringResource(R.string.protected_body),
+                            )
+                            else -> EmptyState(Icons.Rounded.FolderOpen, stringResource(R.string.empty_folder), "")
+                        }
+                    }
+                    else -> FileList(
+                        state = listState,
+                        items = items,
+                        vm = vm,
+                        showPath = false,
+                        header = null,
+                        onClick = onItemClick,
+                    )
                 }
-                else -> FileList(
-                    state = listState,
-                    items = items,
-                    vm = vm,
-                    showPath = false,
-                    header = null,
-                    onClick = onItemClick,
-                )
             }
         }
     }
@@ -275,7 +285,6 @@ fun BrowserScreen(vm: ExplorerViewModel, path: String, snackbar: SnackbarHostSta
             { vm.rename(d.item, it); dialog = null }, { dialog = null },
         )
         is Dlg.Delete -> DeleteDialog(d.items, { vm.delete(d.items); dialog = null }, { dialog = null })
-        is Dlg.Details -> DetailsDialog(d.item) { dialog = null }
     }
 }
 
@@ -324,6 +333,7 @@ private fun NormalBar(
     val name = rememberCrumbs(path).last().first
     val pathLabel = stringResource(R.string.path)
     TopAppBar(
+        colors = barColorsOver(vm.background.folderPicture),
         navigationIcon = {
             IconButton(onClick = { vm.back() }) {
                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.back))
@@ -412,7 +422,10 @@ private fun SelectionBar(
         },
         title = { Text("${vm.selection.size}") },
         actions = {
-            IconButton(onClick = vm::selectAll) { Icon(Icons.Rounded.SelectAll, stringResource(R.string.select_all)) }
+            // One item: its details are one tap away.
+            if (single != null) {
+                IconButton(onClick = { onDetails(single) }) { Icon(Icons.Rounded.Info, stringResource(R.string.details)) }
+            }
             IconButton(onClick = { vm.copySelection(cut = false) }) {
                 Icon(Icons.Rounded.ContentCopy, stringResource(R.string.copy))
             }
@@ -423,6 +436,7 @@ private fun SelectionBar(
             Box {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, stringResource(R.string.more)) }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    MenuItem(stringResource(R.string.select_all), Icons.Rounded.SelectAll) { menu = false; vm.selectAll() }
                     MenuItem(stringResource(R.string.share), Icons.Rounded.Share) {
                         menu = false; FileActions.share(ctx, selected); vm.clearSelection()
                     }
@@ -430,7 +444,6 @@ private fun SelectionBar(
                         MenuItem(stringResource(R.string.rename), Icons.Rounded.DriveFileRenameOutline) {
                             menu = false; onRename(single)
                         }
-                        MenuItem(stringResource(R.string.details), Icons.Rounded.Info) { menu = false; onDetails(single) }
                         if (!single.isDir) {
                             MenuItem(stringResource(R.string.open_with), Icons.AutoMirrored.Rounded.OpenInNew) {
                                 menu = false; vm.clearSelection(); FileActions.open(ctx, single, chooser = true)
@@ -456,6 +469,7 @@ private fun SearchBar(vm: ExplorerViewModel) {
     val focusManager = LocalFocusManager.current
     LaunchedEffect(Unit) { focus.requestFocus() }
     TopAppBar(
+        colors = barColorsOver(vm.background.folderPicture),
         navigationIcon = {
             IconButton(onClick = vm::closeSearch) {
                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.close_search))
